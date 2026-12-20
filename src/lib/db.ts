@@ -54,6 +54,8 @@ async function migrate() {
     deleted_at TIMESTAMPTZ
   )`;
   await sql`CREATE INDEX IF NOT EXISTS questions_page_idx ON questions(page_id, position)`;
+  await sql`ALTER TABLE questions ADD COLUMN IF NOT EXISTS kind TEXT NOT NULL DEFAULT 'text'`;
+  await sql`ALTER TABLE questions ADD COLUMN IF NOT EXISTS options JSONB NOT NULL DEFAULT '[]'::jsonb`;
   await sql`CREATE TABLE IF NOT EXISTS responses (
     id BIGSERIAL PRIMARY KEY,
     page_id BIGINT NOT NULL REFERENCES pages(id) ON DELETE CASCADE,
@@ -95,4 +97,6 @@ export type QuestionRow = {
   position: number;
   text: string;
   hint: string | null;
+  kind: "text" | "choice";
+  options: string[];
 };

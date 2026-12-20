@@ -4,8 +4,8 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useRef, useState, useTransition } from "react";
 import { saveQuestions, type EditableQuestion } from "@/app/actions";
-import { DEFAULT_QUESTIONS, LIMITS } from "@/lib/content";
-import { Back, Down, Plus, Trash, Up } from "./icons";
+import { DEFAULT_QUESTIONS, LIMITS, type QuestionKind } from "@/lib/content";
+import { Back, Close, Down, Plus, Trash, Up } from "./icons";
 
 type Item = EditableQuestion & { key: string };
 let counter = 0;
@@ -18,8 +18,23 @@ export default function QuestionEditor({ slug, initial }: { slug: string; initia
   const [pending, start] = useTransition();
   const listEnd = useRef<HTMLDivElement>(null);
 
-  function update(i: number, text: string) {
-    setItems(items.map((it, j) => (j === i ? { ...it, text } : it)));
+  function patch(i: number, change: Partial<Item>) {
+    setItems(items.map((it, j) => (j === i ? { ...it, ...change } : it)));
+  }
+  function setKind(i: number, kind: QuestionKind) {
+    const it = items[i];
+    const options = kind === "choice" && it.options.length < 2 ? [...it.options, ...Array(2 - it.options.length).fill("")] : it.options;
+    patch(i, { kind, options });
+  }
+  function setOption(i: number, o: number, value: string) {
+    patch(i, { options: items[i].options.map((x, k) => (k === o ? value : x)) });
+  }
+  function addOption(i: number) {
+    if (items[i].options.length >= LIMITS.options) return;
+    patch(i, { options: [...items[i].options, ""] });
+  }
+  function removeOption(i: number, o: number) {
+    patch(i, { options: items[i].options.filter((_, k) => k !== o) });
   }
   function move(i: number, by: number) {
     const next = [...items];
@@ -32,7 +47,7 @@ export default function QuestionEditor({ slug, initial }: { slug: string; initia
   }
   function add() {
     if (items.length >= LIMITS.questions) return;
-    setItems([...items, { id: null, text: "", hint: null, key: key() }]);
+    setItems([...items, { id: null, text: "", hint: null, kind: "text", options: [], key: key() }]);
     setTimeout(() => {
       listEnd.current?.scrollIntoView({ behavior: "smooth", block: "end" });
       const boxes = document.querySelectorAll<HTMLTextAreaElement>("textarea[data-q]");
@@ -40,12 +55,21 @@ export default function QuestionEditor({ slug, initial }: { slug: string; initia
     }, 0);
   }
   function reset() {
-    setItems(DEFAULT_QUESTIONS.map((q) => ({ id: null, text: q.text, hint: q.hint ?? null, key: key() })));
+    setItems(
+      DEFAULT_QUESTIONS.map((q) => ({
+        id: null,
+        text: q.text,
+        hint: q.hint ?? null,
+        kind: q.options ? ("choice" as const) : ("text" as const),
+        options: q.options ?? [],
+        key: key(),
+      })),
+    );
   }
   function save() {
     setError(null);
     start(async () => {
-      const res = await saveQuestions(slug, items.map(({ id, text, hint }) => ({ id, text, hint })));
+      const res = await saveQuestions(slug, items.map(({ id, text, hint, kind, options }) => ({ id, text, hint, kind, options })));
       if ("error" in res && res.error) setError(res.error);
       else {
         // Show exactly what was saved (with real ids), so coming back never re-adds anything.
@@ -55,6 +79,8 @@ export default function QuestionEditor({ slug, initial }: { slug: string; initia
       }
     });
   }
+
+  const soft = { background: "var(--ground)" };
 
   return (
     <main className="screen">
@@ -66,24 +92,66 @@ export default function QuestionEditor({ slug, initial }: { slug: string; initia
       <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
         {items.map((it, i) => (
           <div key={it.key} className="card" style={{ display: "flex", flexDirection: "column", gap: 10, padding: 14 }}>
+            <div className="seg" role="group" aria-label={`Answer type for question ${i + 1}`}>
+              <button type="button" aria-pressed={it.kind === "text"} onClick={() => setKind(i, "text")}>Text</button>
+              <button type="button" aria-pressed={it.kind === "choice"} onClick={() => setKind(i, "choice")}>Choice</button>
+            </div>
             <label htmlFor={`q-${it.key}`} className="sr-only">Question {i + 1}</label>
             <textarea
               id={`q-${it.key}`}
               data-q
               className="field"
-              style={{ background: "var(--ground)", padding: "12px 14px" }}
+              style={{ ...soft, padding: "12px 14px" }}
               rows={2}
               maxLength={LIMITS.question}
               placeholder="Write a question"
               value={it.text}
-              onChange={(e) => update(i, e.target.value)}
+              onChange={(e) => patch(i, { text: e.target.value })}
             />
+            {it.kind === "choice" && (
+              <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+                {it.options.map((opt, o) => (
+                  <div key={o} className="row" style={{ gap: 8 }}>
+                    <label htmlFor={`o-${it.key}-${o}`} className="sr-only">Question {i + 1}, option {o + 1}</label>
+                    <input
+                      id={`o-${it.key}-${o}`}
+                      data-o
+                      className="field"
+                      style={{ ...soft, padding: "10px 14px", flexGrow: 1, minWidth: 0 }}
+                      maxLength={LIMITS.option}
+                      placeholder={`Option ${o + 1}`}
+                      value={opt}
+                      onChange={(e) => setOption(i, o, e.target.value)}
+                    />
+                    <button
+                      type="button"
+                      className="icon-btn"
+                      style={soft}
+                      aria-label={`Remove option ${o + 1} of question ${i + 1}`}
+                      disabled={it.options.length <= 2}
+                      onClick={() => removeOption(i, o)}
+                    >
+                      <Close size={16} />
+                    </button>
+                  </div>
+                ))}
+                <button
+                  type="button"
+                  className="btn btn-small"
+                  style={{ ...soft, color: "var(--ink)", alignSelf: "flex-start" }}
+                  onClick={() => addOption(i)}
+                  disabled={it.options.length >= LIMITS.options}
+                >
+                  <Plus size={16} />Add option
+                </button>
+              </div>
+            )}
             <div className="row between">
               <span className="label muted">{i + 1}</span>
               <div className="row" style={{ gap: 6 }}>
-                <button type="button" className="icon-btn" style={{ background: "var(--ground)" }} aria-label={`Move question ${i + 1} up`} disabled={i === 0} onClick={() => move(i, -1)}><Up /></button>
-                <button type="button" className="icon-btn" style={{ background: "var(--ground)" }} aria-label={`Move question ${i + 1} down`} disabled={i === items.length - 1} onClick={() => move(i, 1)}><Down /></button>
-                <button type="button" className="icon-btn" style={{ background: "var(--ground)" }} aria-label={`Delete question ${i + 1}`} onClick={() => remove(i)}><Trash /></button>
+                <button type="button" className="icon-btn" style={soft} aria-label={`Move question ${i + 1} up`} disabled={i === 0} onClick={() => move(i, -1)}><Up /></button>
+                <button type="button" className="icon-btn" style={soft} aria-label={`Move question ${i + 1} down`} disabled={i === items.length - 1} onClick={() => move(i, 1)}><Down /></button>
+                <button type="button" className="icon-btn" style={soft} aria-label={`Delete question ${i + 1}`} onClick={() => remove(i)}><Trash /></button>
               </div>
             </div>
           </div>

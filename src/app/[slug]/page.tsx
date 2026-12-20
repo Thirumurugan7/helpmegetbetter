@@ -48,7 +48,7 @@ async function SlugContent({ params, searchParams }: Props) {
     <AnswerFlow
       slug={page.slug}
       name={page.name}
-      questions={questions.map((q) => ({ id: String(q.id), text: q.text, hint: q.hint }))}
+      questions={questions.map((q) => ({ id: String(q.id), text: q.text, hint: q.hint, kind: q.kind, options: q.options ?? [] }))}
     />
   );
 }

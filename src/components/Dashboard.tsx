@@ -5,7 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import ShareBlock from "./ShareBlock";
 import { Back, Close, Faceless, Forward, ListEdit, ShareUp } from "./icons";
 
-type Q = { id: string; text: string; hint: string | null; answers: string[] };
+type Q = { id: string; text: string; hint: string | null; kind: "text" | "choice"; options: string[]; answers: string[] };
 type Props = { slug: string; url: string; message: string; total: number; questions: Q[] };
 
 export default function Dashboard({ slug, url, message, total, questions }: Props) {
@@ -60,6 +60,22 @@ export default function Dashboard({ slug, url, message, total, questions }: Prop
           <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
             {q.answers.length === 0 ? (
               <p className="body muted">Nobody answered this one yet.</p>
+            ) : q.kind === "choice" ? (
+              q.options.map((opt) => {
+                const n = q.answers.filter((a) => a === opt).length;
+                const pct = Math.round((n / q.answers.length) * 100);
+                return (
+                  <div key={opt} className="tally">
+                    <div className="row between">
+                      <span className="body">{opt}</span>
+                      <span className="body" style={{ fontWeight: 700 }}>{n}</span>
+                    </div>
+                    <div className="tally-bar" role="img" aria-label={`${n} of ${q.answers.length} picked ${opt}`}>
+                      <div style={{ width: `${pct}%` }} />
+                    </div>
+                  </div>
+                );
+              })
             ) : (
               q.answers.map((a, i) => (
                 <div key={i} className="row" style={{ alignItems: "flex-start" }}>

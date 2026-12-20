@@ -9,7 +9,7 @@ export async function getPage(slug: string): Promise<PageRow | null> {
 
 export async function getQuestions(pageId: string): Promise<QuestionRow[]> {
   const sql = await db();
-  return (await sql`SELECT id, position, text, hint FROM questions
+  return (await sql`SELECT id, position, text, hint, kind, options FROM questions
     WHERE page_id = ${pageId} AND deleted_at IS NULL ORDER BY position, id`) as QuestionRow[];
 }
 

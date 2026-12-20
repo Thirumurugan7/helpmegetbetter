@@ -4,7 +4,7 @@ import { randomBytes } from "node:crypto";
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import { db } from "@/lib/db";
-import { DEFAULT_MESSAGE, DEFAULT_QUESTIONS, LIMITS, RESERVED_SLUGS } from "@/lib/content";
+import { DEFAULT_MESSAGE, DEFAULT_QUESTIONS, LIMITS, RESERVED_SLUGS, type QuestionData } from "@/lib/content";
 import { hashToken, isOwnerOf, newToken, readOwnerCookie, setOwnerCookie, tokenMatches } from "@/lib/owner";
 import { getPage, slugify } from "@/lib/pages";
 
@@ -41,8 +41,11 @@ export async function createPage(_prev: CreateState, form: FormData): Promise<Cr
   const texts = DEFAULT_QUESTIONS.map((q) => q.text);
   const hints = DEFAULT_QUESTIONS.map((q) => q.hint ?? null);
   const positions = DEFAULT_QUESTIONS.map((_, i) => i);
-  await sql`INSERT INTO questions (page_id, position, text, hint)
-    SELECT ${pageId}, p, t, h FROM unnest(${positions}::int[], ${texts}::text[], ${hints}::text[]) AS x(p, t, h)`;
+  const kinds = DEFAULT_QUESTIONS.map((q) => (q.options ? "choice" : "text"));
+  const options = DEFAULT_QUESTIONS.map((q) => JSON.stringify(q.options ?? []));
+  await sql`INSERT INTO questions (page_id, position, text, hint, kind, options)
+    SELECT ${pageId}, p, t, h, k, o::jsonb
+    FROM unnest(${positions}::int[], ${texts}::text[], ${hints}::text[], ${kinds}::text[], ${options}::text[]) AS x(p, t, h, k, o)`;
 
   await setOwnerCookie(slug, token);
   redirect(`/${slug}?new=1`);
@@ -63,33 +66,50 @@ export async function updateMessage(slug: string, message: string) {
   return clean;
 }
 
-export type EditableQuestion = { id: string | null; text: string; hint: string | null };
+export type EditableQuestion = QuestionData;
 
 export async function saveQuestions(slug: string, list: EditableQuestion[]) {
   const page = await ownedPage(slug);
   const sql = await db();
   const clean = list
-    .map((q) => ({ ...q, text: q.text.trim().slice(0, LIMITS.question) }))
+    .map((q) => {
+      const kind = q.kind === "choice" ? ("choice" as const) : ("text" as const);
+      const options =
+        kind === "choice"
+          ? (q.options ?? []).map((o) => String(o).trim().slice(0, LIMITS.option)).filter(Boolean).slice(0, LIMITS.options)
+          : [];
+      return { id: q.id, text: String(q.text ?? "").trim().slice(0, LIMITS.question), hint: q.hint ?? null, kind, options };
+    })
     .filter((q) => q.text)
     .slice(0, LIMITS.questions);
   if (clean.length === 0) return { error: "Keep at least one question." };
+  const thin = clean.findIndex((q) => q.kind === "choice" && q.options.length < 2);
+  if (thin !== -1) return { error: `Question ${thin + 1} needs at least two options.` };
 
-  const current = (await sql`SELECT id, text FROM questions WHERE page_id = ${page.id} AND deleted_at IS NULL`) as { id: string; text: string }[];
-  const currentById = new Map(current.map((q) => [String(q.id), q.text]));
+  const current = (await sql`SELECT id, text, kind, options FROM questions WHERE page_id = ${page.id} AND deleted_at IS NULL`) as {
+    id: string;
+    text: string;
+    kind: string;
+    options: string[];
+  }[];
+  const currentById = new Map(current.map((q) => [String(q.id), q]));
   const keep = new Set<string>();
 
   for (let i = 0; i < clean.length; i++) {
     const q = clean[i];
-    if (q.id && currentById.has(q.id)) {
+    const opts = JSON.stringify(q.options);
+    const old = q.id ? currentById.get(q.id) : undefined;
+    if (q.id && old) {
       keep.add(q.id);
-      const changed = currentById.get(q.id) !== q.text;
+      const changed = old.text !== q.text || old.kind !== q.kind || JSON.stringify(old.options ?? []) !== opts;
       if (changed) {
-        await sql`UPDATE questions SET position = ${i}, text = ${q.text}, hint = NULL WHERE id = ${q.id}`;
+        const hint = old.text === q.text ? q.hint : null;
+        await sql`UPDATE questions SET position = ${i}, text = ${q.text}, hint = ${hint}, kind = ${q.kind}, options = ${opts}::jsonb WHERE id = ${q.id}`;
       } else {
         await sql`UPDATE questions SET position = ${i} WHERE id = ${q.id}`;
       }
     } else {
-      await sql`INSERT INTO questions (page_id, position, text) VALUES (${page.id}, ${i}, ${q.text})`;
+      await sql`INSERT INTO questions (page_id, position, text, kind, options) VALUES (${page.id}, ${i}, ${q.text}, ${q.kind}, ${opts}::jsonb)`;
     }
   }
   const removed = [...currentById.keys()].filter((id) => !keep.has(id));
@@ -98,21 +118,37 @@ export async function saveQuestions(slug: string, list: EditableQuestion[]) {
   }
   revalidatePath(`/${slug}`);
   revalidatePath(`/${slug}/questions`);
-  const after = (await sql`SELECT id, text, hint FROM questions
-    WHERE page_id = ${page.id} AND deleted_at IS NULL ORDER BY position, id`) as { id: string; text: string; hint: string | null }[];
-  return { ok: true as const, questions: after.map((q) => ({ id: String(q.id), text: q.text, hint: q.hint })) };
+  const after = (await sql`SELECT id, text, hint, kind, options FROM questions
+    WHERE page_id = ${page.id} AND deleted_at IS NULL ORDER BY position, id`) as {
+    id: string;
+    text: string;
+    hint: string | null;
+    kind: "text" | "choice";
+    options: string[];
+  }[];
+  return {
+    ok: true as const,
+    questions: after.map((q) => ({ id: String(q.id), text: q.text, hint: q.hint, kind: q.kind, options: q.options ?? [] })),
+  };
 }
 
 export async function submitAnswers(slug: string, answers: { questionId: string; text: string }[]) {
   const page = await getPage(slug);
   if (!page) return { error: "This link doesn't exist anymore." };
   const sql = await db();
-  const valid = new Set(
-    ((await sql`SELECT id FROM questions WHERE page_id = ${page.id} AND deleted_at IS NULL`) as { id: string }[]).map((q) => String(q.id)),
-  );
+  const rows = (await sql`SELECT id, kind, options FROM questions WHERE page_id = ${page.id} AND deleted_at IS NULL`) as {
+    id: string;
+    kind: string;
+    options: string[];
+  }[];
+  const byId = new Map(rows.map((q) => [String(q.id), q]));
   const clean = answers
     .map((a) => ({ questionId: String(a.questionId), text: String(a.text ?? "").trim().slice(0, LIMITS.answer) }))
-    .filter((a) => a.text && valid.has(a.questionId));
+    .filter((a) => {
+      const q = byId.get(a.questionId);
+      if (!q || !a.text) return false;
+      return q.kind !== "choice" || (q.options ?? []).includes(a.text);
+    });
   if (clean.length === 0) return { error: "Answer at least one question." };
 
   const res = (await sql`INSERT INTO responses (page_id) VALUES (${page.id}) RETURNING id`) as { id: string }[];

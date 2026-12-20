@@ -6,7 +6,7 @@ import { submitAnswers } from "@/app/actions";
 import { LIMITS } from "@/lib/content";
 import { Back, Faceless } from "./icons";
 
-type Q = { id: string; text: string; hint: string | null };
+type Q = { id: string; text: string; hint: string | null; kind: "text" | "choice"; options: string[] };
 type Props = { slug: string; name: string; questions: Q[] };
 
 export default function AnswerFlow({ slug, name, questions }: Props) {
@@ -99,18 +99,40 @@ export default function AnswerFlow({ slug, name, questions }: Props) {
 
       <div className="row" style={{ alignItems: "flex-start" }}>
         <div className="avatar avatar-anon" role="img" aria-label="You, with no name or photo"><Faceless /></div>
-        <label htmlFor="answer" className="sr-only">Your answer</label>
-        <textarea
-          key={q.id}
-          id="answer"
-          ref={box}
-          className="field"
-          style={{ flexGrow: 1, minWidth: 0, minHeight: 160 }}
-          placeholder="Type your answer"
-          maxLength={LIMITS.answer}
-          value={answers[q.id] ?? ""}
-          onChange={(e) => setAnswers({ ...answers, [q.id]: e.target.value })}
-        />
+        {q.kind === "choice" ? (
+          <div role="radiogroup" aria-label="Pick one" style={{ display: "flex", flexDirection: "column", gap: 10, flexGrow: 1, minWidth: 0 }}>
+            {q.options.map((opt) => {
+              const picked = answers[q.id] === opt;
+              return (
+                <button
+                  key={opt}
+                  type="button"
+                  role="radio"
+                  aria-checked={picked}
+                  className={`choice${picked ? " choice-picked" : ""}`}
+                  onClick={() => setAnswers({ ...answers, [q.id]: picked ? "" : opt })}
+                >
+                  {opt}
+                </button>
+              );
+            })}
+          </div>
+        ) : (
+          <>
+            <label htmlFor="answer" className="sr-only">Your answer</label>
+            <textarea
+              key={q.id}
+              id="answer"
+              ref={box}
+              className="field"
+              style={{ flexGrow: 1, minWidth: 0, minHeight: 160 }}
+              placeholder="Type your answer"
+              maxLength={LIMITS.answer}
+              value={answers[q.id] ?? ""}
+              onChange={(e) => setAnswers({ ...answers, [q.id]: e.target.value })}
+            />
+          </>
+        )}
       </div>
 
       {error && <p className="error" role="alert">{error}</p>}
