@@ -62,7 +62,8 @@ export async function updateMessage(slug: string, message: string) {
   const clean = message.trim().slice(0, LIMITS.message) || DEFAULT_MESSAGE;
   const sql = await db();
   await sql`UPDATE pages SET message = ${clean} WHERE id = ${page.id}`;
-  revalidatePath(`/${slug}`);
+  // No revalidatePath here: it would re-render the open page, and right after the link is made
+  // that swaps the share screen for the answers page mid-edit. Owner pages render fresh on every visit.
   return clean;
 }
 
