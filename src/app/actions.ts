@@ -71,20 +71,29 @@ export type EditableQuestion = QuestionData;
 export async function saveQuestions(slug: string, list: EditableQuestion[]) {
   const page = await ownedPage(slug);
   const sql = await db();
-  const clean = list
-    .map((q) => {
-      const kind = q.kind === "choice" ? ("choice" as const) : ("text" as const);
-      const options =
-        kind === "choice"
-          ? (q.options ?? []).map((o) => String(o).trim().slice(0, LIMITS.option)).filter(Boolean).slice(0, LIMITS.options)
-          : [];
-      return { id: q.id, text: String(q.text ?? "").trim().slice(0, LIMITS.question), hint: q.hint ?? null, kind, options };
-    })
-    .filter((q) => q.text)
-    .slice(0, LIMITS.questions);
+  // Numbers in messages match what the owner sees on screen, so check before dropping blank questions.
+  const shaped = list.slice(0, LIMITS.questions).map((q) => {
+    const kind = q.kind === "choice" ? ("choice" as const) : ("text" as const);
+    const options =
+      kind === "choice"
+        ? (q.options ?? []).map((o) => String(o).replace(/\s+/g, " ").trim().slice(0, LIMITS.option)).filter(Boolean).slice(0, LIMITS.options)
+        : [];
+    return { id: q.id, text: String(q.text ?? "").trim().slice(0, LIMITS.question), hint: q.hint ?? null, kind, options };
+  });
+  for (let i = 0; i < shaped.length; i++) {
+    const q = shaped[i];
+    if (!q.text && q.options.length > 0) return { error: `Question ${i + 1} has options but no question. Write it or delete it.` };
+    if (!q.text) continue;
+    if (q.kind === "choice" && q.options.length < 2) return { error: `Question ${i + 1} needs at least two options.` };
+    const seen = new Set<string>();
+    for (const o of q.options) {
+      const k = o.toLowerCase();
+      if (seen.has(k)) return { error: `Question ${i + 1} has "${o}" twice. Change or remove one.` };
+      seen.add(k);
+    }
+  }
+  const clean = shaped.filter((q) => q.text);
   if (clean.length === 0) return { error: "Keep at least one question." };
-  const thin = clean.findIndex((q) => q.kind === "choice" && q.options.length < 2);
-  if (thin !== -1) return { error: `Question ${thin + 1} needs at least two options.` };
 
   const current = (await sql`SELECT id, text, kind, options FROM questions WHERE page_id = ${page.id} AND deleted_at IS NULL`) as {
     id: string;
@@ -132,7 +141,7 @@ export async function saveQuestions(slug: string, list: EditableQuestion[]) {
   };
 }
 
-export async function submitAnswers(slug: string, answers: { questionId: string; text: string }[]) {
+export async function submitAnswers(slug: string, answers: { questionId: string; text: string }[], clientId?: string) {
   const page = await getPage(slug);
   if (!page) return { error: "This link doesn't exist anymore." };
   const sql = await db();
@@ -148,12 +157,19 @@ export async function submitAnswers(slug: string, answers: { questionId: string;
       const q = byId.get(a.questionId);
       if (!q || !a.text) return false;
       return q.kind !== "choice" || (q.options ?? []).includes(a.text);
-    });
+    })
+    .filter((a, i, all) => all.findIndex((b) => b.questionId === a.questionId) === i);
   if (clean.length === 0) return { error: "Answer at least one question." };
 
-  const res = (await sql`INSERT INTO responses (page_id) VALUES (${page.id}) RETURNING id`) as { id: string }[];
-  const responseId = res[0].id;
-  await sql`INSERT INTO answers (response_id, question_id, text)
-    SELECT ${responseId}, q, t FROM unnest(${clean.map((a) => a.questionId)}::bigint[], ${clean.map((a) => a.text)}::text[]) AS x(q, t)`;
+  // The same send arriving twice (double tap, retry after a dropped connection) is stored once.
+  const cid = typeof clientId === "string" && /^[A-Za-z0-9-]{8,64}$/.test(clientId) ? clientId : null;
+  // One statement, so a response is never stored without its answers.
+  await sql`WITH r AS (
+      INSERT INTO responses (page_id, client_id) VALUES (${page.id}, ${cid})
+      ON CONFLICT (client_id) DO NOTHING RETURNING id
+    )
+    INSERT INTO answers (response_id, question_id, text)
+    SELECT r.id, x.q, x.t FROM r,
+      unnest(${clean.map((a) => a.questionId)}::bigint[], ${clean.map((a) => a.text)}::text[]) AS x(q, t)`;
   return { ok: true as const };
 }

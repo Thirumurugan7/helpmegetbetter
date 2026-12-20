@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useRef, useState, useTransition } from "react";
+import { useEffect, useRef, useState, useTransition } from "react";
 import { saveQuestions, type EditableQuestion } from "@/app/actions";
 import { DEFAULT_QUESTIONS, LIMITS, type QuestionKind } from "@/lib/content";
 import { Back, Close, Down, Plus, Trash, Up } from "./icons";
@@ -17,6 +17,21 @@ export default function QuestionEditor({ slug, initial }: { slug: string; initia
   const [error, setError] = useState<string | null>(null);
   const [pending, start] = useTransition();
   const listEnd = useRef<HTMLDivElement>(null);
+  const snapshot = (list: EditableQuestion[]) =>
+    JSON.stringify(list.map(({ id, text, kind, options }) => ({ id, text, kind, options: kind === "choice" ? options : [] })));
+  const [savedState, setSavedState] = useState(() => snapshot(initial));
+  const dirty = snapshot(items) !== savedState;
+
+  // Closing the tab or tapping back with unsaved changes asks first.
+  useEffect(() => {
+    if (!dirty) return;
+    const warn = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = "";
+    };
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [dirty]);
 
   function patch(i: number, change: Partial<Item>) {
     setItems(items.map((it, j) => (j === i ? { ...it, ...change } : it)));
@@ -67,15 +82,23 @@ export default function QuestionEditor({ slug, initial }: { slug: string; initia
     );
   }
   function save() {
+    if (pending) return;
     setError(null);
     start(async () => {
-      const res = await saveQuestions(slug, items.map(({ id, text, hint, kind, options }) => ({ id, text, hint, kind, options })));
-      if ("error" in res && res.error) setError(res.error);
-      else {
-        // Show exactly what was saved (with real ids), so coming back never re-adds anything.
-        if ("questions" in res && res.questions) setItems(res.questions.map((q) => ({ ...q, key: key() })));
-        router.refresh();
-        router.push(`/${slug}`);
+      try {
+        const res = await saveQuestions(slug, items.map(({ id, text, hint, kind, options }) => ({ id, text, hint, kind, options })));
+        if ("error" in res && res.error) setError(res.error);
+        else {
+          // Show exactly what was saved (with real ids), so coming back never re-adds anything.
+          if ("questions" in res && res.questions) {
+            setItems(res.questions.map((q) => ({ ...q, key: key() })));
+            setSavedState(snapshot(res.questions));
+          }
+          router.refresh();
+          router.push(`/${slug}`);
+        }
+      } catch {
+        setError("Couldn't save. Check your internet and try again.");
       }
     });
   }
@@ -85,7 +108,16 @@ export default function QuestionEditor({ slug, initial }: { slug: string; initia
   return (
     <main className="screen">
       <div className="row">
-        <Link href={`/${slug}`} className="icon-btn" aria-label="Back to your answers"><Back /></Link>
+        <Link
+          href={`/${slug}`}
+          className="icon-btn"
+          aria-label="Back to your answers"
+          onClick={(e) => {
+            if (dirty && !window.confirm("Leave without saving your changes?")) e.preventDefault();
+          }}
+        >
+          <Back />
+        </Link>
         <h1 className="h2">Your questions</h1>
       </div>
 

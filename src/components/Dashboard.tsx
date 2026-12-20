@@ -13,6 +13,8 @@ export default function Dashboard({ slug, url, message, total, questions }: Prop
   const [index, setIndex] = useState(firstAnswered);
   const [sheet, setSheet] = useState(false);
   const q = questions[index];
+  // Picks for options that were renamed or removed, and written answers from before a question became a choice.
+  const earlier = q && q.kind === "choice" ? q.answers.filter((a) => !q.options.includes(a)) : [];
 
   return (
     <main className="screen">
@@ -61,21 +63,35 @@ export default function Dashboard({ slug, url, message, total, questions }: Prop
             {q.answers.length === 0 ? (
               <p className="body muted">Nobody answered this one yet.</p>
             ) : q.kind === "choice" ? (
-              q.options.map((opt) => {
+              <>
+              {q.options.map((opt) => {
                 const n = q.answers.filter((a) => a === opt).length;
-                const pct = Math.round((n / q.answers.length) * 100);
+                const picks = q.answers.length - earlier.length;
+                const pct = picks ? Math.round((n / picks) * 100) : 0;
                 return (
                   <div key={opt} className="tally">
                     <div className="row between">
                       <span className="body">{opt}</span>
                       <span className="body" style={{ fontWeight: 700 }}>{n}</span>
                     </div>
-                    <div className="tally-bar" role="img" aria-label={`${n} of ${q.answers.length} picked ${opt}`}>
+                    <div className="tally-bar" role="img" aria-label={`${n} of ${picks} picked ${opt}`}>
                       <div style={{ width: `${pct}%` }} />
                     </div>
                   </div>
                 );
-              })
+              })}
+              {earlier.length > 0 && (
+                <>
+                  <div className="label" style={{ marginTop: 8 }}>Earlier answers</div>
+                  {earlier.map((a, i) => (
+                    <div key={i} className="row" style={{ alignItems: "flex-start" }}>
+                      <div className="avatar avatar-anon avatar-sm" aria-hidden="true"><Faceless size={20} /></div>
+                      <p className="answer">{a}</p>
+                    </div>
+                  ))}
+                </>
+              )}
+              </>
             ) : (
               q.answers.map((a, i) => (
                 <div key={i} className="row" style={{ alignItems: "flex-start" }}>

@@ -69,6 +69,8 @@ async function migrate() {
     text TEXT NOT NULL
   )`;
   await sql`CREATE INDEX IF NOT EXISTS answers_question_idx ON answers(question_id)`;
+  await sql`ALTER TABLE responses ADD COLUMN IF NOT EXISTS client_id TEXT`;
+  await sql`CREATE UNIQUE INDEX IF NOT EXISTS responses_client_idx ON responses(client_id)`;
 }
 
 /** Returns the SQL client after making sure the tables exist (runs once per server instance). */

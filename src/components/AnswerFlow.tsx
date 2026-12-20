@@ -9,6 +9,31 @@ import { Back, Faceless } from "./icons";
 type Q = { id: string; text: string; hint: string | null; kind: "text" | "choice"; options: string[] };
 type Props = { slug: string; name: string; questions: Q[] };
 
+const OFFLINE = "Couldn't send. Check your internet and tap Send again.";
+
+// The browser may block storage (private mode, in-app browsers): the flow still works without it.
+function load<T>(key: string): T | null {
+  try {
+    const raw = localStorage.getItem(key);
+    return raw ? (JSON.parse(raw) as T) : null;
+  } catch {
+    return null;
+  }
+}
+function keep(key: string, value: unknown) {
+  try {
+    if (value === null) localStorage.removeItem(key);
+    else localStorage.setItem(key, JSON.stringify(value));
+  } catch {}
+}
+function newSendId() {
+  try {
+    return crypto.randomUUID();
+  } catch {
+    return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
+  }
+}
+
 export default function AnswerFlow({ slug, name, questions }: Props) {
   const [index, setIndex] = useState(0);
   const [answers, setAnswers] = useState<Record<string, string>>({});
@@ -16,6 +41,30 @@ export default function AnswerFlow({ slug, name, questions }: Props) {
   const [error, setError] = useState<string | null>(null);
   const [pending, start] = useTransition();
   const box = useRef<HTMLTextAreaElement>(null);
+  const sending = useRef(false);
+  const sendId = useRef<string | null>(null);
+  const restored = useRef(false);
+  const draftKey = `hmgb:draft:${slug}`;
+  const sentKey = `hmgb:sent:${slug}`;
+
+  // Refreshing, or leaving and coming back, keeps what was typed. Sending once is remembered.
+  useEffect(() => {
+    if (load<boolean>(sentKey)) setDone(true);
+    const draft = load<{ index: number; answers: Record<string, string>; sendId?: string }>(draftKey);
+    if (draft) {
+      const ids = new Set(questions.map((x) => x.id));
+      const kept = Object.fromEntries(Object.entries(draft.answers ?? {}).filter(([id, a]) => ids.has(id) && typeof a === "string"));
+      setAnswers(kept);
+      setIndex(Math.min(Math.max(0, Number(draft.index) || 0), Math.max(0, questions.length - 1)));
+      if (draft.sendId) sendId.current = draft.sendId;
+    }
+    restored.current = true;
+  }, [draftKey, sentKey, questions]);
+
+  useEffect(() => {
+    if (!restored.current || done) return;
+    keep(draftKey, { index, answers, sendId: sendId.current ?? undefined });
+  }, [draftKey, index, answers, done]);
 
   const q = questions[index];
   const last = index === questions.length - 1;
@@ -26,25 +75,46 @@ export default function AnswerFlow({ slug, name, questions }: Props) {
   }, [index]);
 
   function send(skipCurrent = false) {
+    if (sending.current) return;
+    const list = Object.entries(answers)
+      .filter(([questionId, text]) => !(skipCurrent && questionId === q.id) && text.trim())
+      .map(([questionId, text]) => ({ questionId, text }));
+    if (list.length === 0) {
+      setError("Answer at least one question before sending.");
+      return;
+    }
     setError(null);
+    sending.current = true;
+    if (!sendId.current) {
+      sendId.current = newSendId();
+      keep(draftKey, { index, answers, sendId: sendId.current });
+    }
+    const id = sendId.current;
     start(async () => {
-      const list = Object.entries(answers)
-        .filter(([questionId]) => !(skipCurrent && questionId === q.id))
-        .map(([questionId, text]) => ({ questionId, text }));
-      const res = await submitAnswers(slug, list);
-      if ("error" in res && res.error) setError(res.error);
-      else setDone(true);
+      try {
+        const res = await submitAnswers(slug, list, id);
+        if ("error" in res && res.error) setError(res.error);
+        else {
+          keep(sentKey, true);
+          keep(draftKey, null);
+          setDone(true);
+        }
+      } catch {
+        setError(OFFLINE);
+      } finally {
+        sending.current = false;
+      }
     });
   }
 
   function next() {
     if (last) send();
-    else setIndex(index + 1);
+    else { setError(null); setIndex(index + 1); }
   }
 
   function skip() {
     if (last) send(true);
-    else setIndex(index + 1);
+    else { setError(null); setIndex(index + 1); }
   }
 
   if (done) {
@@ -69,12 +139,11 @@ export default function AnswerFlow({ slug, name, questions }: Props) {
   }
 
   const hasAnswer = (answers[q.id] ?? "").trim().length > 0;
-  const answeredBefore = Object.entries(answers).some(([id, a]) => id !== q.id && a.trim());
 
   return (
     <main className="screen">
       <div className="row" style={{ gap: 16 }}>
-        <button type="button" className="icon-btn" aria-label="Previous question" disabled={index === 0} onClick={() => setIndex(index - 1)}>
+        <button type="button" className="icon-btn" aria-label="Previous question" disabled={index === 0} onClick={() => { setError(null); setIndex(index - 1); }}>
           <Back />
         </button>
         <div
@@ -138,7 +207,7 @@ export default function AnswerFlow({ slug, name, questions }: Props) {
       {error && <p className="error" role="alert">{error}</p>}
       <div className="spacer" />
       <div className="grid-2">
-        <button type="button" className="btn btn-card" onClick={skip} disabled={pending || (last && !answeredBefore)}>
+        <button type="button" className="btn btn-card" onClick={skip} disabled={pending}>
           Skip
         </button>
         <button type="button" className="btn btn-ink" onClick={next} disabled={pending || !hasAnswer}>
