@@ -5,8 +5,16 @@ import { getPage } from "@/lib/pages";
 /** Characters people drag along when they copy a link out of a chat: spaces, full stops, brackets, quotes. */
 const TRAILING_JUNK = /[\s.,!?;:)\]}>'"’”]+$/;
 
+const OLD_HOST = "helpmegetbetter.vercel.app";
+const HOME_HOST = "helpmegetbetter.xyz";
+
 export async function proxy(request: NextRequest) {
-  const { pathname } = request.nextUrl;
+  const { pathname, search } = request.nextUrl;
+
+  // The old address keeps working: it forwards to the real domain, so every shared link uses helpmegetbetter.xyz.
+  if (request.headers.get("host") === OLD_HOST) {
+    return NextResponse.redirect(`https://${HOME_HOST}${pathname}${search}`, 308);
+  }
 
   if (pathname === "/") {
     // Coming back on the same phone: go straight to your own link, but only if the cookie really owns a page.
