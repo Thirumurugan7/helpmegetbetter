@@ -7,7 +7,11 @@ let client: Sql | null = null;
 let ready: Promise<void> | null = null;
 
 function connectionString(): string {
-  const url = process.env.DATABASE_URL ?? process.env.POSTGRES_URL;
+  // Vercel's Neon integration may prefix the variable names (e.g. STORAGE_DATABASE_URL).
+  const url =
+    process.env.DATABASE_URL ??
+    process.env.POSTGRES_URL ??
+    Object.entries(process.env).find(([k, v]) => v && /(^|_)(DATABASE_URL|POSTGRES_URL)$/.test(k))?.[1];
   if (!url) {
     throw new Error("DATABASE_URL is not set. Connect a Neon database to this project.");
   }
