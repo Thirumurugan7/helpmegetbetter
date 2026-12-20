@@ -22,5 +22,8 @@ async function Content({ params }: Props) {
   if (!page) notFound();
   if (!(await isOwnerOf(page))) redirect(`/${slug}`);
   const questions = await getQuestions(page.id);
-  return <QuestionEditor slug={page.slug} initial={questions.map((q) => ({ id: String(q.id), text: q.text, hint: q.hint }))} />;
+  const initial = questions.map((q) => ({ id: String(q.id), text: q.text, hint: q.hint }));
+  // Remount the editor whenever the saved questions change, so it never shows a stale copy.
+  const version = initial.map((q) => `${q.id}:${q.text}`).join("|");
+  return <QuestionEditor key={version} slug={page.slug} initial={initial} />;
 }

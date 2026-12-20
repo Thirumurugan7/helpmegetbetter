@@ -2,7 +2,7 @@
 
 import { useRef, useState } from "react";
 import { updateMessage } from "@/app/actions";
-import { LIMITS } from "@/lib/content";
+import { DEFAULT_MESSAGE, LIMITS } from "@/lib/content";
 import { Camera, Chat, Pencil, XMark } from "./icons";
 
 type Props = { slug: string; url: string; initialMessage: string };
@@ -14,7 +14,7 @@ export default function ShareBlock({ slug, url, initialMessage }: Props) {
   const saved = useRef(initialMessage);
   const area = useRef<HTMLTextAreaElement>(null);
 
-  const shareText = `${message.trim()} ${url}`;
+  const shareText = `${message.trim() || DEFAULT_MESSAGE} ${url}`;
   const displayUrl = url.replace(/^https?:\/\//, "");
 
   async function save() {

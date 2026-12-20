@@ -59,6 +59,7 @@ export async function updateMessage(slug: string, message: string) {
   const clean = message.trim().slice(0, LIMITS.message) || DEFAULT_MESSAGE;
   const sql = await db();
   await sql`UPDATE pages SET message = ${clean} WHERE id = ${page.id}`;
+  revalidatePath(`/${slug}`);
   return clean;
 }
 
@@ -96,7 +97,10 @@ export async function saveQuestions(slug: string, list: EditableQuestion[]) {
     await sql`UPDATE questions SET deleted_at = now() WHERE id = ANY(${removed}::bigint[])`;
   }
   revalidatePath(`/${slug}`);
-  return { ok: true as const };
+  revalidatePath(`/${slug}/questions`);
+  const after = (await sql`SELECT id, text, hint FROM questions
+    WHERE page_id = ${page.id} AND deleted_at IS NULL ORDER BY position, id`) as { id: string; text: string; hint: string | null }[];
+  return { ok: true as const, questions: after.map((q) => ({ id: String(q.id), text: q.text, hint: q.hint })) };
 }
 
 export async function submitAnswers(slug: string, answers: { questionId: string; text: string }[]) {

@@ -47,7 +47,12 @@ export default function QuestionEditor({ slug, initial }: { slug: string; initia
     start(async () => {
       const res = await saveQuestions(slug, items.map(({ id, text, hint }) => ({ id, text, hint })));
       if ("error" in res && res.error) setError(res.error);
-      else router.push(`/${slug}`);
+      else {
+        // Show exactly what was saved (with real ids), so coming back never re-adds anything.
+        if ("questions" in res && res.questions) setItems(res.questions.map((q) => ({ ...q, key: key() })));
+        router.refresh();
+        router.push(`/${slug}`);
+      }
     });
   }
 
