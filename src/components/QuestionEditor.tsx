@@ -1,7 +1,6 @@
 "use client";
 
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState, useTransition } from "react";
 import { saveQuestions, type EditableQuestion } from "@/app/actions";
 import { DEFAULT_QUESTIONS, LIMITS, type QuestionKind } from "@/lib/content";
@@ -12,7 +11,6 @@ let counter = 0;
 const key = () => `k${++counter}`;
 
 export default function QuestionEditor({ slug, initial }: { slug: string; initial: EditableQuestion[] }) {
-  const router = useRouter();
   const [items, setItems] = useState<Item[]>(initial.map((q) => ({ ...q, key: key() })));
   const [error, setError] = useState<string | null>(null);
   const [pending, start] = useTransition();
@@ -21,11 +19,13 @@ export default function QuestionEditor({ slug, initial }: { slug: string; initia
     JSON.stringify(list.map(({ id, text, kind, options }) => ({ id, text, kind, options: kind === "choice" ? options : [] })));
   const [savedState, setSavedState] = useState(() => snapshot(initial));
   const dirty = snapshot(items) !== savedState;
+  const leaving = useRef(false);
 
   // Closing the tab or tapping back with unsaved changes asks first.
   useEffect(() => {
     if (!dirty) return;
     const warn = (e: BeforeUnloadEvent) => {
+      if (leaving.current) return;
       e.preventDefault();
       e.returnValue = "";
     };
@@ -94,8 +94,10 @@ export default function QuestionEditor({ slug, initial }: { slug: string; initia
             setItems(res.questions.map((q) => ({ ...q, key: key() })));
             setSavedState(snapshot(res.questions));
           }
-          router.refresh();
-          router.push(`/${slug}`);
+          // One full page load: always shows fresh answers, and nothing can cancel it halfway.
+          leaving.current = true;
+          // eslint-disable-next-line @next/next/no-location-assign-relative-destination -- a client navigation raced with the refresh and got cancelled on the live server
+          window.location.assign(`/${slug}`);
         }
       } catch {
         setError("Couldn't save. Check your internet and try again.");
