@@ -12,15 +12,17 @@ export function hashToken(token: string) {
   return createHash("sha256").update(token).digest("hex");
 }
 
+export const OWNER_COOKIE_OPTIONS = {
+  httpOnly: true,
+  sameSite: "lax" as const,
+  secure: process.env.NODE_ENV === "production",
+  path: "/",
+  maxAge: ONE_YEAR,
+};
+
 export async function setOwnerCookie(slug: string, token: string) {
   const store = await cookies();
-  store.set(OWNER_COOKIE, `${slug}.${token}`, {
-    httpOnly: true,
-    sameSite: "lax",
-    secure: process.env.NODE_ENV === "production",
-    path: "/",
-    maxAge: ONE_YEAR,
-  });
+  store.set(OWNER_COOKIE, `${slug}.${token}`, OWNER_COOKIE_OPTIONS);
 }
 
 /** Reads the owner cookie: which page this browser owns, and the raw token. */
